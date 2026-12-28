@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use rusqlite::{params, Connection, OptionalExtension};
-use std::path::{Path, PathBuf};
+use rusqlite::{params, Connection};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{error, info};
@@ -24,13 +24,10 @@ pub struct OutboxEvent {
     pub id: i64,
     pub topic: String,
     pub payload: Vec<u8>,
-    pub created_at: i64,
-    pub attempts: i64,
 }
 
 #[derive(Clone)]
 pub struct OutboxWriter {
-    path: PathBuf,
     connection: Arc<Mutex<Connection>>,
 }
 
@@ -46,22 +43,17 @@ impl OutboxWriter {
         let connection = Connection::open(&path)?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
-            path,
             connection: Arc::new(Mutex::new(connection)),
         })
     }
 
+    #[cfg(test)]
     pub fn in_memory() -> rusqlite::Result<Self> {
         let connection = Connection::open_in_memory()?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self {
-            path: PathBuf::from(":memory:"),
             connection: Arc::new(Mutex::new(connection)),
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     pub fn enqueue(&self, topic: &str, payload: &[u8]) -> rusqlite::Result<i64> {
@@ -77,7 +69,7 @@ impl OutboxWriter {
     pub fn pending(&self, limit: usize) -> rusqlite::Result<Vec<OutboxEvent>> {
         let connection = self.connection.lock().expect("outbox mutex poisoned");
         let mut statement = connection.prepare(
-            "SELECT id, topic, payload, created_at, attempts
+            "SELECT id, topic, payload
              FROM outbox_events WHERE published_at IS NULL ORDER BY id LIMIT ?1",
         )?;
         let rows = statement.query_map(params![limit as i64], |row| {
@@ -85,8 +77,6 @@ impl OutboxWriter {
                 id: row.get(0)?,
                 topic: row.get(1)?,
                 payload: row.get(2)?,
-                created_at: row.get(3)?,
-                attempts: row.get(4)?,
             })
         })?;
         rows.collect()
@@ -110,6 +100,7 @@ impl OutboxWriter {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn pending_count(&self) -> rusqlite::Result<i64> {
         let connection = self.connection.lock().expect("outbox mutex poisoned");
         connection.query_row(
@@ -125,9 +116,11 @@ pub trait L1Sink: Send + Sync {
     async fn publish(&self, event: &OutboxEvent) -> Result<(), String>;
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub struct NoopSink;
 
+#[cfg(test)]
 #[async_trait]
 impl L1Sink for NoopSink {
     async fn publish(&self, _event: &OutboxEvent) -> Result<(), String> {
@@ -195,6 +188,7 @@ fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::OptionalExtension;
 
     #[tokio::test]
     async fn writes_and_drains_event() {
@@ -216,7 +210,17 @@ mod tests {
         let id = writer.enqueue("topic", b"data").unwrap();
         writer.mark_failed(id, "temporary failure").unwrap();
         assert_eq!(writer.pending_count().unwrap(), 1);
-        assert_eq!(writer.pending(1).unwrap()[0].attempts, 1);
+        let attempts: i64 = writer
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT attempts FROM outbox_events WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(attempts, 1);
     }
 
     #[allow(dead_code)]
