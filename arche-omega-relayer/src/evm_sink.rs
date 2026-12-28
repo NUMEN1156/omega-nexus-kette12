@@ -178,8 +178,6 @@ mod tests {
             id: 7,
             topic: "test".into(),
             payload: vec![0, 0xab, 0xff],
-            created_at: 0,
-            attempts: 0,
         };
         // matches `cast calldata 'queue(bytes)' 0x00abff`
         assert_eq!(

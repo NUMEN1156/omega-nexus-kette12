@@ -6,8 +6,6 @@ pub struct RelayConfig {
     pub bind_addr: SocketAddr,
     /// Plain HTTP health/metrics endpoint (no TLS).
     pub health_addr: SocketAddr,
-    /// Expected client heartbeat interval (seconds).
-    pub heartbeat_interval_secs: u64,
     /// Maximum time (seconds) without any message before the session is considered dead.
     pub session_timeout_secs: u64,
     /// Server certificate (PEM)
@@ -29,7 +27,6 @@ impl Default for RelayConfig {
         Self {
             bind_addr: socket_addr_from_env("RELAY_BIND_ADDR", "0.0.0.0:8080"),
             health_addr: socket_addr_from_env("RELAY_HEALTH_ADDR", "0.0.0.0:9090"),
-            heartbeat_interval_secs: 15,
             session_timeout_secs: 45,
             cert_path: PathBuf::from("certs/server.crt"),
             key_path: PathBuf::from("certs/server.key"),
